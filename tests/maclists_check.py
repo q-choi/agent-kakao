@@ -433,10 +433,11 @@ for failure in ("folder_select_failed", "folder_select_not_observed"):
     assert ui.selected == [ui.groups[0]] and len(ui.bar.sets) == 1 and not ui.scroll.sets
 
 # A timeout can arrive before the write takes effect. Check again before deciding whether to restore.
-for late in (None, 1, 2):
+for late in (None, "missing", 1, 2):
     ui = Lists(FOLDERS)
     clock = Clock()
     w = backend(ui.el, clock)
+    missed = []
 
     def timeout(bar, value):
         if value == [ui.groups[1]]:
@@ -444,7 +445,10 @@ for late in (None, 1, 2):
         ui._select(bar, value)
 
     def delayed():
-        if late and clock.t and len(ui.bar.sets) == 1 and ui.selected == [ui.groups[0]]:
+        if late == "missing" and not missed and ui.bar.sets:
+            missed.append(True)
+            raise AXFailure(-25204, "selection")
+        if late in (1, 2) and clock.t and len(ui.bar.sets) == 1 and ui.selected == [ui.groups[0]]:
             ui._select(ui.bar, [ui.groups[late]])
         return list(ui.selected)
 
@@ -455,8 +459,9 @@ for late in (None, 1, 2):
         assert msg.startswith("folder_selection_changed:") and ui.selected == [ui.groups[2]]
         assert len(ui.bar.sets) == 1 and not ui.scroll.sets
     else:
-        assert "may take effect later" in msg and ui.selected == [ui.groups[0]]
-        assert len(ui.bar.sets) == (2 if late else 1) and ui.scroll.a["AXValue"] == 0.6
+        assert msg.startswith("folder_select_failed:") and "may take effect later" in msg
+        assert ui.selected == [ui.groups[0]] and ui.scroll.a["AXValue"] == 0.6
+        assert len(ui.bar.sets) == (2 if late == 1 else 1) and bool(missed) == (late == "missing")
 
 # A switch whose reload is never seen fails closed, never reporting the old folder's rooms under the new name.
 ui = Lists(FOLDERS)

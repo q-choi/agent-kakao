@@ -354,23 +354,26 @@ def _select(mac, bar, group, table, before, wait):
         current = after
 
 
-def _require_folder(mac, bar, group, *, switched=True, allow_empty=False):
+def _selection(mac, bar):
     """Retry missing AX answers briefly, never a different selection or the switch itself."""
     deadline = mac.clock() + SETTLE_S
     while True:
         selected = _quiet(_get, bar, "AXSelectedChildren")
-        if selected == [group]:
-            return
-        if selected:
-            raise KakaoError("folder_selection_changed", "the folder selection changed; the current selection was kept")
-        if mac.clock() >= deadline:
-            if allow_empty and selected == []:
-                return
-            if switched:
-                raise KakaoError("folder_not_restored", "could not verify the selection; the requested folder may "
-                                 "still be showing. Check the folder by hand")
-            raise KakaoError("folder_selection_unknown", "could not verify the current folder; nothing changed")
+        if selected or mac.clock() >= deadline:
+            return selected
         mac.sleep(0.03)
+
+
+def _require_folder(mac, bar, group, *, switched=True, allow_empty=False):
+    selected = _selection(mac, bar)
+    if selected == [group] or (allow_empty and selected == []):
+        return
+    if selected:
+        raise KakaoError("folder_selection_changed", "the folder selection changed; the current selection was kept")
+    if switched:
+        raise KakaoError("folder_not_restored", "could not verify the selection; the requested folder may "
+                         "still be showing. Check the folder by hand")
+    raise KakaoError("folder_selection_unknown", "could not verify the current folder; nothing changed")
 
 
 def in_folder(mac, folder, limit, unread_only=False):
@@ -411,7 +414,7 @@ def in_folder(mac, folder, limit, unread_only=False):
                 # A timed-out switch can still take effect. Don't issue a second write over a user's selection.
                 if e.code == "folder_select_not_observed" or getattr(e.__cause__, "code", None) == CANNOT_COMPLETE:
                     mac.sleep(SETTLE_S)
-                if _quiet(_get, bar, "AXSelectedChildren") == [previous]:
+                if _selection(mac, bar) == [previous]:
                     raise
         error = e
     if changed:
