@@ -432,6 +432,32 @@ for failure in ("folder_select_failed", "folder_select_not_observed"):
     assert msg.startswith(failure + ":") and "switched back" not in msg, msg
     assert ui.selected == [ui.groups[0]] and len(ui.bar.sets) == 1 and not ui.scroll.sets
 
+# A timeout can arrive before the write takes effect. Check again before deciding whether to restore.
+for late in (None, 1, 2):
+    ui = Lists(FOLDERS)
+    clock = Clock()
+    w = backend(ui.el, clock)
+
+    def timeout(bar, value):
+        if value == [ui.groups[1]]:
+            raise AXFailure(-25204, "bar")
+        ui._select(bar, value)
+
+    def delayed():
+        if late and clock.t and len(ui.bar.sets) == 1 and ui.selected == [ui.groups[0]]:
+            ui._select(ui.bar, [ui.groups[late]])
+        return list(ui.selected)
+
+    ui.bar.on["set:AXSelectedChildren"] = timeout
+    ui.bar.a["AXSelectedChildren"] = delayed
+    msg = message(lambda: w.folder_rooms("안읽음", 50))
+    if late == 2:
+        assert msg.startswith("folder_selection_changed:") and ui.selected == [ui.groups[2]]
+        assert len(ui.bar.sets) == 1 and not ui.scroll.sets
+    else:
+        assert "may take effect later" in msg and ui.selected == [ui.groups[0]]
+        assert len(ui.bar.sets) == (2 if late else 1) and ui.scroll.a["AXValue"] == 0.6
+
 # A switch whose reload is never seen fails closed, never reporting the old folder's rooms under the new name.
 ui = Lists(FOLDERS)
 ui.frozen = True
@@ -544,6 +570,14 @@ def interrupt_read(phase, target="B", unread_only=False):
 
     L.read_rooms, L.signature = around_read, around_switch
     try:
+        if phase == "error":
+            try:
+                w.folder_rooms(target, 30)
+            except KakaoError as exc:
+                assert exc.code == "folder_selection_changed" and isinstance(exc.__cause__, AXFailure)
+                assert exc.__cause__.code == -25202 and ui.selected == [ui.groups[2]] and not ui.scroll.sets
+                return
+            raise AssertionError("lost the read error")
         out = cli.envelope("rooms", lambda: w.folder_rooms(target, 30, unread_only))
     finally:
         L.read_rooms, L.signature = read, signature
@@ -561,6 +595,57 @@ for phase in ("initial", "before", "after", "error", "restore", "restoring", "sc
     interrupt_read(phase)
 interrupt_read("before", target="A")  # no switch to restore
 interrupt_read("after", unread_only=True)
+
+
+# A missing AX answer isn't evidence of a user switch. Lose one answer just before or after reading the rows,
+# or keep losing it. Never switch back blindly when the selection cannot be confirmed.
+def selection_gap(phase, empty, persistent=False):
+    ui = Lists(FOLDERS)
+    clock = Clock()
+    w = backend(ui.el, clock)
+    selected = ui.bar.a["AXSelectedChildren"]
+    read = L.read_rooms
+    seen = lost = 0
+
+    def gap():
+        nonlocal seen, lost
+        if ui.selected == [ui.groups[1]]:
+            seen += 1
+            # The first read observes the switch. The second guards read_rooms.
+            if seen > 1 and (persistent or not lost):
+                lost += 1
+                if empty:
+                    return []
+                raise AXFailure(-25204, "selection")
+        return selected()
+
+    def after_read(*args):
+        result = read(*args)
+        ui.bar.a["AXSelectedChildren"] = gap
+        return result
+
+    if phase == "before":
+        ui.bar.a["AXSelectedChildren"] = gap
+    else:
+        seen = 1
+        L.read_rooms = after_read
+    try:
+        out = cli.envelope("rooms", lambda: w.folder_rooms("안읽음", 50))
+    finally:
+        L.read_rooms = read
+    if persistent:
+        assert out["error"]["code"] == "folder_not_restored" and out["error"]["retry"] == "no"
+        assert len(ui.bar.sets) == 1 and not ui.scroll.sets and 1 < lost < 10
+    else:
+        assert lost == 1 and out["ok"] and out["data"]["folderRestored"], out
+        assert [r["title"] for r in out["data"]["rooms"]] == ["모임", "을"]
+        assert ui.selected == [ui.groups[0]] and ui.scroll.a["AXValue"] == 0.6
+
+
+for empty in (False, True):
+    selection_gap("before", empty)
+    selection_gap("after", empty)
+    selection_gap("after", empty, persistent=True)
 
 # --- Bridge: allowlist, untrusted marking, aliases; the Windows backend says unsupported ---
 
