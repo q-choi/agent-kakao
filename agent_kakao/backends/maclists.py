@@ -352,10 +352,18 @@ def _select(mac, bar, group, table, before, wait):
         current = after
 
 
+def _require_folder(bar, group, *, allow_empty=False):
+    """A changed or unreadable selection invalidates the rows and any pending UI writes."""
+    selected = _quiet(_get, bar, "AXSelectedChildren")
+    if allow_empty and selected == []:
+        return
+    if not selected or len(selected) != 1 or selected[0] != group:
+        raise KakaoError("folder_selection_changed", "the folder selection changed or could not be verified; "
+                         "check the current folder before trying again")
+
+
 def in_folder(mac, folder, limit, unread_only=False):
-    """Switch the chat list to folder, read its rows, and switch back to the folder that was showing, restoring its
-    scroll position. Once a switch was tried the restore always runs, and its result is reported: folderRestored
-    in the result, or in the message of an error raised on the way."""
+    """Read one folder, then restore the previous selection and scroll unless the user changed folders."""
     main = mac.chat_list_window()
     if search_active(main):
         raise KakaoError("room_search_active", "a room search is typed in KakaoTalk; clear it first. Nothing changed")
@@ -373,16 +381,29 @@ def in_folder(mac, folder, limit, unread_only=False):
     changed = target != original
     scroll = _scroll_bar(table)
     position = _get(scroll, "AXValue") if scroll is not None else None
+    picked, previous = folders[target], folders[original]["group"]
+    if changed:
+        before = signature(table)
+        _require_folder(bar, previous)
     restored, error = None, None
     try:
         if changed:
-            _select(mac, bar, folders[target]["group"], table, signature(table), SWITCH_WAIT_S)
+            _select(mac, bar, picked["group"], table, before, SWITCH_WAIT_S)
+        _require_folder(bar, picked["group"])
         out = read_rooms(table, limit, unread_only)
-    except Exception as e:  # noqa: BLE001 - every failure after a switch goes through the restore and its report
+        _require_folder(bar, picked["group"])
+    except Exception as e:  # noqa: BLE001 - try to restore even after a failed read, unless the selection changed
+        if isinstance(e, KakaoError):
+            if e.code == "folder_selection_changed":
+                raise
+            if (e.code in ("folder_select_failed", "folder_select_not_observed")
+                    and _quiet(_get, bar, "AXSelectedChildren") == [previous]):
+                raise  # the switch failed and the original folder is still selected
         error = e
     if changed:
-        restored = _restore(mac, bar, folders[original]["group"], table, scroll, position)
-    picked = folders[target]
+        # A refused switch to the ChatGPT tab leaves an empty selection. Only recover it before a target was seen.
+        refused = isinstance(error, KakaoError) and error.code == "folder_select_not_observed"
+        restored = _restore(mac, bar, previous, picked["group"], table, scroll, position, refused)
     if changed and not restored:
         why = f" ({error})" if error is not None else ""
         raise KakaoError("folder_not_restored", f"KakaoTalk may still show the {picked['name']} folder; switch back "
@@ -399,23 +420,23 @@ def in_folder(mac, folder, limit, unread_only=False):
             "folderRestored": restored, **out}
 
 
-def _restore(mac, bar, group, table, scroll, position):
+def _restore(mac, bar, group, target, table, scroll, position, refused):
     """Select the previous folder again; True once the selection shows it. Nothing but the selection decides the
     result: reading the list (for the reload wait) or the scroll bar may fail without making it False."""
     before = _quiet(signature, table)
+    _require_folder(bar, target, allow_empty=refused)
     _quiet(bar.set, "AXSelectedChildren", [group])
-    deadline, back = mac.clock() + RESTORE_WAIT_S, False
+    deadline = mac.clock() + RESTORE_WAIT_S
     while True:
-        try:
-            sel = _get(bar, "AXSelectedChildren") or []
-            back = len(sel) == 1 and sel[0] == group
-        except Exception:  # noqa: BLE001 - an unreadable selection is not a restored one
-            back = False
-        if back or mac.clock() >= deadline:
+        sel = _quiet(_get, bar, "AXSelectedChildren")
+        if sel == [group]:
             break
+        if sel and sel != [target]:
+            raise KakaoError("folder_selection_changed", "another folder was selected during restoration; "
+                             "its scroll position was left alone")
+        if mac.clock() >= deadline:
+            return False
         mac.sleep(0.03)
-    if not back:
-        return False
     # Best effort: let the list reload before the scroll position is set, or the reload would reset it.
     while before is not None and mac.clock() < deadline and _quiet(signature, table) in (before, None):
         mac.sleep(0.04)
@@ -423,5 +444,7 @@ def _restore(mac, bar, group, table, scroll, position):
     if isinstance(position, (int, float)):
         bar_now = _quiet(_scroll_bar, table) or scroll
         if bar_now is not None:
+            _require_folder(bar, group)
             _quiet(bar_now.set, "AXValue", float(position))
+    _require_folder(bar, group)
     return True

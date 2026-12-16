@@ -418,6 +418,20 @@ assert code(lambda: w.folder_rooms("없음", 50)) == "folder_not_found" and ui.b
 ui.refuse.add(2)
 assert "switched back" in message(lambda: w.folder_rooms("ChatGPT", 50))
 assert ui.selected == [ui.groups[0]] and code(lambda: w.folder_rooms("ChatGPT", 50)) == "folder_select_not_observed"
+# A rejected or ignored write can also leave A selected. Keep the switch error and don't reset A's scroll.
+for failure in ("folder_select_failed", "folder_select_not_observed"):
+    ui = Lists(FOLDERS)
+    w = backend(ui.el, Clock())
+
+    def refuse_switch(bar, value):
+        if failure == "folder_select_failed":
+            raise AXFailure(-25202, "bar")
+
+    ui.bar.on["set:AXSelectedChildren"] = refuse_switch
+    msg = message(lambda: w.folder_rooms("안읽음", 50))
+    assert msg.startswith(failure + ":") and "switched back" not in msg, msg
+    assert ui.selected == [ui.groups[0]] and len(ui.bar.sets) == 1 and not ui.scroll.sets
+
 # A switch whose reload is never seen fails closed, never reporting the old folder's rooms under the new name.
 ui = Lists(FOLDERS)
 ui.frozen = True
@@ -488,6 +502,65 @@ try:
 finally:
     L.read_rooms = real
 assert ui.bar.sets == []
+
+# A folder chosen by the user during a read wins. Don't return C's rooms as B's or set C's scroll position.
+def interrupt_read(phase, target="B", unread_only=False):
+    ui = Lists([(x + " 폴더", [[x + "방", "어제", "안읽음 1"]]) for x in "ABC"])
+    w = backend(ui.el, Clock())
+    read, signature = L.read_rooms, L.signature
+    read_done = False
+
+    def choose_c():
+        ui._select(ui.bar, [ui.groups[2]])
+        ui.scroll.a["AXValue"] = 0.3
+
+    def switch(bar, value):
+        ui._select(bar, value)
+        if phase == "restoring" and value == [ui.groups[0]]:
+            choose_c()
+
+    ui.bar.on["set:AXSelectedChildren"] = switch
+
+    def around_read(*args):
+        nonlocal read_done
+        if phase == "before":
+            choose_c()
+        if phase == "error":
+            choose_c()
+            raise AXFailure(-25202, "row")
+        result = read(*args)
+        read_done = True
+        if phase == "after":
+            choose_c()
+        return result
+
+    def around_switch(table):
+        result = signature(table)
+        if ((phase == "initial" and not ui.bar.sets)
+                or (phase == "restore" and read_done and len(ui.bar.sets) == 1)
+                or (phase == "scroll" and len(ui.bar.sets) == 2)):
+            choose_c()
+        return result
+
+    L.read_rooms, L.signature = around_read, around_switch
+    try:
+        out = cli.envelope("rooms", lambda: w.folder_rooms(target, 30, unread_only))
+    finally:
+        L.read_rooms, L.signature = read, signature
+    assert not out["ok"] and out["error"]["code"] == "folder_selection_changed", (phase, out)
+    assert out["error"]["retry"] == "no" and "data" not in out
+    assert ui.selected == [ui.groups[2]] and ui.scroll.a["AXValue"] == 0.3
+    assert not ui.scroll.sets
+    expected = [] if phase == "initial" or target == "A" else [ui.groups[1]]
+    if phase in ("restoring", "scroll"):
+        expected.append(ui.groups[0])
+    assert [value[0] for _, value in ui.bar.sets] == expected
+
+
+for phase in ("initial", "before", "after", "error", "restore", "restoring", "scroll"):
+    interrupt_read(phase)
+interrupt_read("before", target="A")  # no switch to restore
+interrupt_read("after", unread_only=True)
 
 # --- Bridge: allowlist, untrusted marking, aliases; the Windows backend says unsupported ---
 

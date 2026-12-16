@@ -195,6 +195,7 @@ If you have a shell, still never run `leave` or `leave-channels` unless the user
 | `member_list_unavailable` / `member_list_unsupported` | | `members`: a 1:1 room or your own chat (no member list), or Windows | tell the user |
 | `member_list_not_observed` / `folder_reload_not_observed` | safe | the member list did not open, or the chat list did not visibly reload after the folder switch (switched back) | run it again once |
 | `folder_not_restored` | | `--folder`: switching back failed; KakaoTalk may still show the other folder | tell the user to pick the folder by hand; do not repeat |
+| `folder_selection_changed` | | the folder selection changed or could not be verified during the read or restore | leave the current selection alone and tell the user. Do not repeat |
 | `folder_not_found` / `folder_ambiguous` / `folder_select_failed` / `folder_select_not_observed` / `folder_selection_unknown` / `room_search_active` / `folders_unavailable` / `folder_unsupported` | | `--folder` / `folders`: no such folder (the message lists them), several folders share the name, KakaoTalk refused or did not show the switch, the current folder is unknown, a room search is typed, no folder bar, or Windows | tell the user; do not repeat |
 | `not_supported` | | `room`: that action is not in the menu for this room, it is a channel room, or (macOS) `pin` on a room that is already pinned: unpinning is not available there | tell the user |
 | `snapshot_changed` | safe | the room changed between `read` pages | read again from the first page (no `--offset`) |
