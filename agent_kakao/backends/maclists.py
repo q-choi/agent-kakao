@@ -227,23 +227,26 @@ def members(mac, window, limit=MEMBER_LIMIT):
 
 # --- folders, on the main window ---
 
-def search_active(main):
-    """True when a room search is typed in the main window: the list then shows search results, not a folder."""
+def _list_controls(main):
+    """The search field and folder bar are outside the chat table. Its rows can disappear during a refresh."""
     stack = [(0, main)]
     while stack:
         depth, el = stack.pop()
         role = _str(el, "AXRole")
-        if role in ("AXTextField", "AXSearchField") and _str(el, "AXValue"):
-            return True
+        yield el, role
         if depth < MAX_DEPTH and role not in SKIP_ROLES and role != "AXTable":
             stack.extend((depth + 1, k) for k in _kids(el))
-    return False
+
+
+def search_active(main):
+    """True when a room search is typed in the main window: the list then shows search results, not a folder."""
+    return any(role in ("AXTextField", "AXSearchField") and _str(el, "AXValue")
+               for el, role in _list_controls(main))
 
 
 def folder_bar(main):
     """(bar, [{"name", "unread", "group"}], selected index or None)."""
-    bars = [el for el in _walk(main, 0, MAX_DEPTH)
-            if _str(el, "AXRole") == "AXList" and _str(el, "AXTitle") == FOLDER_BAR]
+    bars = [el for el, role in _list_controls(main) if role == "AXList" and _str(el, "AXTitle") == FOLDER_BAR]
     if len(bars) != 1:
         raise KakaoError("folders_unavailable", f"expected one folder bar, found {len(bars)}")
     groups = []

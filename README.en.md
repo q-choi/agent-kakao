@@ -301,7 +301,7 @@ agent-kakao todos --days 7 --ics    # promises, deadlines and dated events; date
 ### Folders and members (macOS)
 
 ```bash
-agent-kakao folders                 # chat-list folders, unread count per folder, which one shows; switches no folder
+agent-kakao folders                 # names, unread counts and selection from the tabs, without reading chat rows
 agent-kakao rooms --folder 안읽음    # that folder's rooms without opening them; switched back afterwards
 agent-kakao members team            # a group room's members: name, isSelf, role (owner/staff/null)
 ```

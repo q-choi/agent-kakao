@@ -331,7 +331,7 @@ agent-kakao unread
 `members <별칭>`은 단체방의 `대화상대 N명` 목록을 열어 이름, 나인지(`isSelf`), 역할(`owner`=방장·팀장, `staff`=부방장, `null`)을 읽고 다시 닫습니다. `memberCount`와 `complete`로 다 읽었는지 확인합니다. 방 창이 열려 있어야 하고, `auto_open`이면 닫힌 방을 열었다가(읽음 처리됨) 다시 닫습니다. 1:1방과 나와의 채팅은 `member_list_unavailable`입니다. 윈도우에서는 아직 지원하지 않습니다(`member_list_unsupported`, `folder_unsupported`).
 
 ```bash
-agent-kakao folders
+agent-kakao folders             # 방 목록의 행을 읽지 않고 폴더 탭에서 이름과 안 읽은 수를 확인합니다.
 agent-kakao rooms --folder 안읽음
 agent-kakao members team
 ```

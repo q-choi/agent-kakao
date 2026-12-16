@@ -385,6 +385,18 @@ assert w.room_folders() == {"folders": [{"name": "전체", "unread": 0, "selecte
                                         {"name": "ChatGPT", "unread": 0, "selected": False}], "selected": "전체"}
 assert ui.bar.sets == [], "listing folders changes nothing"
 
+# A disappearing chat row is irrelevant to the folder bar. Reading that row must still report the AX failure.
+stale_list = Lists(FOLDERS)
+stale_list.table.kids[0].stale = True
+stale_backend = backend(stale_list.el, Clock())
+assert stale_backend.room_folders() == w.room_folders() and not stale_list.bar.sets
+assert code(lambda: stale_backend.folder_rooms("전체", 50)) == "control_not_found"
+stale_list.search.a["AXValue"] = "A"
+assert code(stale_backend.room_folders) == "room_search_active"
+duplicate = Lists(FOLDERS)
+duplicate.main.kids.append(El("AXList", AXTitle="채팅방 폴더"))
+assert code(backend(duplicate.el, Clock()).room_folders) == "folders_unavailable"
+
 got = w.folder_rooms("안읽음", 50)
 assert (got["folderChanged"], got["folderRestored"], got["folder"]) == (True, True, {"name": "안읽음", "unread": 4}), got
 assert [r["title"] for r in got["rooms"]] == ["모임", "을"] and got["rooms"][0]["memberCount"] == 12
